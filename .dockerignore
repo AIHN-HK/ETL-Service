@@ -1,0 +1,53 @@
+# Git
+.git
+.gitignore
+
+# Data directory (mounted via volume, not needed in image)
+data/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Test files
+tests/
+test_*.py
+*.test.py
+
+# Notebooks
+*.ipynb
+.ipynb_checkpoints/
+
+# Docker files (not needed inside image)
+Dockerfile
+docker-compose*.yml
+.dockerignore
+
+# Documentation (optional, saves space)
+docs/
+*.md
+!README.md
+
+# Temporary files
+*.log
+*.tmp
+.DS_Store
+
+# Local scripts
+rebuild_docker.ps1
+verify_vad_onnx.py
+inspect_vad_model.py

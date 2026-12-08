@@ -1,0 +1,14 @@
+# ============================================
+# KNOWLEDGE INGESTION - DATABASE INFRASTRUCTURE
+# ============================================
+# ALL DATABASES ARE NOW CLOUD-HOSTED:
+# - MongoDB: MongoDB Atlas
+# - Vector Store: Qdrant Cloud
+#
+# This file only creates the Docker network for the ETL app.
+# No database containers needed!
+# ============================================
+
+networks:
+  ingestion-network:
+    driver: bridge

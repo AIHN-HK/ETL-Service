@@ -1,0 +1,63 @@
+name: Deploy Infrastructure (Database Branch)
+
+on:
+  push:
+    branches:
+      - database
+
+jobs:
+  deploy-infra:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy to server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          port: 22
+          script: |
+            TARGET_DIR="/root/knowledge-ingestion-service"
+            mkdir -p $TARGET_DIR
+            cd $TARGET_DIR
+            
+            git config credential.helper store
+            echo "https://${{ secrets.GIT_USERNAME }}:${{ secrets.GIT_TOKEN }}@github.com" > ~/.git-credentials
+            
+            git checkout database
+            git pull origin database
+            
+            # Create .env file with MongoDB Cloud URI
+            echo "Creating .env file..."
+            cat > .env << EOF
+            MONGODB_URI=${{ secrets.MONGODB_URI }}
+            MONGO_DB=knowledge_ingestion
+            ELASTICSEARCH_PORT=9200
+            EOF
+            
+            echo "Deploying Infrastructure Stack..."
+            docker-compose -f docker-compose.infra.yml down
+            docker-compose -f docker-compose.infra.yml up -d
+            
+            echo "Waiting for Elasticsearch to be ready..."
+            for i in {1..24}; do
+              sleep 5
+              if curl -s -f http://localhost:9200/_cluster/health > /dev/null 2>&1; then
+                echo "Elasticsearch is ready!"
+                
+                echo "Running db-setup to init indexes..."
+                docker-compose -f docker-compose.infra.yml logs db-setup
+                
+                echo "Infrastructure deployed successfully!"
+                exit 0
+              fi
+              echo "Attempt $i/24 - Elasticsearch not ready yet..."
+            done
+            
+            echo "Infrastructure health check failed after 120 seconds"
+            docker-compose -f docker-compose.infra.yml logs --tail=50
+            exit 1

@@ -1,0 +1,58 @@
+services:
+  # ============================================
+  # Application Stack
+  # ============================================
+
+  # ETL Pipeline Service
+  etl-pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: etl-pipeline:latest
+    container_name: etl-pipeline
+    environment:
+      - APP_NAME=AI Knowledge Ingestion Service
+      - APP_ENV=development
+      - DEBUG=true
+      - LOG_LEVEL=INFO
+
+      # Connect to external infrastructure (use container names)
+      - MONGO_SERVER=knowledge_mongodb
+      - MONGO_PORT=27017
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_INITDB_ROOT_USERNAME:-root}
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_INITDB_ROOT_PASSWORD:-rootpassword}
+      - MONGO_DB=${MONGO_DB:-knowledge_ingestion}
+      - MONGODB_URI=${MONGODB_URI}
+
+      # Qdrant Vector Database (Cloud)
+      - QDRANT_URL=${QDRANT_URL}
+      - QDRANT_API_KEY=${QDRANT_API_KEY}
+      - QDRANT_COLLECTION=${QDRANT_COLLECTION:-knowledge_vectors}
+
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+
+      # Processing Config
+      - CHUNK_SIZE=${CHUNK_SIZE:-1000}
+      - CHUNK_OVERLAP=${CHUNK_OVERLAP:-200}
+      - CONCURRENCY_LIMIT=${CONCURRENCY_LIMIT:-5}
+
+    volumes:
+      - ./data:/app/data
+    networks:
+      - ingestion-network
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4G
+        reservations:
+          memory: 512M
+    ports:
+      - "8002:8002"
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8002 --reload
+
+networks:
+  ingestion-network:
+    external: true
+    name: knowledge-ingestion-service_ingestion-network

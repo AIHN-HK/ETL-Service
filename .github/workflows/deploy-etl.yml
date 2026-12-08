@@ -1,0 +1,82 @@
+name: Deploy ETL Pipeline (Main Branch)
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+
+jobs:
+  deploy-etl:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.merged == true
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy to server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          port: 22
+          script: |
+            TARGET_DIR="/root/knowledge-ingestion-service"
+            mkdir -p $TARGET_DIR
+            cd $TARGET_DIR
+            
+            git config credential.helper store
+            echo "https://${{ secrets.GIT_USERNAME }}:${{ secrets.GIT_TOKEN }}@github.com" > ~/.git-credentials
+            
+            git checkout main
+            git pull origin main
+            
+            echo "Creating .env file from secrets..."
+            cat > .env << EOF
+            APP_NAME=AI Knowledge Ingestion Service
+            APP_ENV=production
+            DEBUG=false
+            LOG_LEVEL=INFO
+            HOST=0.0.0.0
+            PORT=8002
+            
+            MONGO_SERVER=knowledge_mongodb
+            MONGO_PORT=27017
+            MONGO_INITDB_ROOT_USERNAME=${{ secrets.MONGO_INITDB_ROOT_USERNAME }}
+            MONGO_INITDB_ROOT_PASSWORD=${{ secrets.MONGO_INITDB_ROOT_PASSWORD }}
+            MONGO_DB=knowledge_ingestion
+            MONGODB_URI=${{ secrets.MONGODB_URI }}
+            
+            QDRANT_URL=${{ secrets.QDRANT_URL }}
+            QDRANT_API_KEY=${{ secrets.QDRANT_API_KEY }}
+            QDRANT_COLLECTION=knowledge_vectors
+            
+            OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}
+            OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+            
+            CHUNK_SIZE=1000
+            CHUNK_OVERLAP=200
+            CONCURRENCY_LIMIT=5
+            MAX_RETRY=3
+            EOF
+            
+            echo "Building and deploying ETL Pipeline..."
+            docker-compose down etl-pipeline
+            docker-compose build --no-cache etl-pipeline
+            docker-compose up -d etl-pipeline
+            
+            echo "Waiting for ETL Pipeline to be ready..."
+            for i in {1..24}; do
+              sleep 5
+              if curl -s -f http://localhost:8002/health > /dev/null 2>&1; then
+                echo "Health check passed!"
+                exit 0
+              fi
+              echo "Attempt $i/24 - Service not ready yet..."
+            done
+            
+            echo "Health check failed after 120 seconds"
+            docker-compose logs --tail=50 etl-pipeline
+            exit 1
