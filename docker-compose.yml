@@ -1,46 +1,28 @@
 services:
-  # ============================================
-  # Application Stack
-  # ============================================
-
-  # ETL Pipeline Service
-  etl-pipeline:
+  # ETL + CMS API. Mongo and Qdrant come from the AI-Service compose (chatbot-service):
+  # start them first with `docker compose up -d mongodb qdrant` in chatbot-service/.
+  etl:
     build:
       context: .
       dockerfile: Dockerfile
-    image: etl-pipeline:latest
-    container_name: etl-pipeline
-    environment:
-      - APP_NAME=AI Knowledge Ingestion Service
-      - APP_ENV=development
-      - DEBUG=true
-      - LOG_LEVEL=INFO
-
-      # Connect to external infrastructure (use container names)
-      - MONGO_SERVER=knowledge_mongodb
-      - MONGO_PORT=27017
-      - MONGO_INITDB_ROOT_USERNAME=${MONGO_INITDB_ROOT_USERNAME:-root}
-      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_INITDB_ROOT_PASSWORD:-rootpassword}
-      - MONGO_DB=${MONGO_DB:-knowledge_ingestion}
-      - MONGODB_URI=${MONGODB_URI}
-
-      # Qdrant Vector Database (Cloud)
-      - QDRANT_URL=${QDRANT_URL}
-      - QDRANT_API_KEY=${QDRANT_API_KEY}
-      - QDRANT_COLLECTION=${QDRANT_COLLECTION:-knowledge_vectors}
-
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - OPENAI_EMBEDDING_MODEL=text-embedding-3-small
-
-      # Processing Config
-      - CHUNK_SIZE=${CHUNK_SIZE:-1000}
-      - CHUNK_OVERLAP=${CHUNK_OVERLAP:-200}
-      - CONCURRENCY_LIMIT=${CONCURRENCY_LIMIT:-5}
-
+    image: knowledge-etl:latest
+    container_name: knowledge_etl
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8001:8001"
     volumes:
+      # data/files keeps the original uploads (download, reprocess)
       - ./data:/app/data
     networks:
-      - ingestion-network
+      - chatbot_network
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
     deploy:
       resources:
         limits:
@@ -48,11 +30,10 @@ services:
           memory: 4G
         reservations:
           memory: 512M
-    ports:
-      - "8002:8002"
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8002 --reload
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001
 
 networks:
-  ingestion-network:
+  chatbot_network:
     external: true
-    name: knowledge-ingestion-service_ingestion-network
+    # default network of the chatbot-service compose project (folder name + network name)
+    name: chatbot-service_chatbot_network

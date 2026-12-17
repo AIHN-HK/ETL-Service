@@ -1,58 +1,26 @@
 # Services Package
 
-Package chứa các services xử lý business logic cho ingestion pipeline.
+## documents/
+`DocumentService`: vòng đời tài liệu của CMS.
+- Tải lên: lưu file gốc vào `data/files/`, chống trùng bằng sha256.
+- Chạy pipeline nền (semaphore `PROCESS_CONCURRENCY`).
+- Đăng/gỡ, sửa thông tin, xử lý lại, xóa, thử tra cứu, thống kê.
+- Lúc khởi động: tạo index, chuyển tài liệu `processing` bị treo sang `failed`.
 
-## Nhiệm vụ
+## ingestion/
+`IngestionService`: pipeline thuần, không lưu gì.
+- `build_chunks(source_type, path)`: Loader → `TextCleaner` → `Chunker` → `Deduplicator`. FAQ JSON thì mỗi câu hỏi là một đoạn.
+- `embed(chunks)`: OpenAI embedding, tạo lazily.
 
-- Load và xử lý documents (PDF, audio)
-- Trích xuất và làm sạch văn bản
-- Chia nhỏ và tạo embeddings
-- Điều phối toàn bộ ETL pipeline
+## loaders/
+`base.py` (abstract `Loader`), `pdf_loader.py` (PyMuPDF), `docx_loader.py`, `text_loader.py` (.txt/.md UTF-8), `audio_loader.py` (Sherpa-ONNX + dấu câu bằng GPT), `video_loader.py` (ffmpeg tách audio).
+- Các bước nặng CPU của audio/video chạy qua `asyncio.to_thread` để API không bị đứng.
 
-## Sub-packages
+## processing/
+`cleaner.py` (gộp khoảng trắng), `chunker.py` (RecursiveCharacterTextSplitter, 1000/200), `deduplicator.py`.
 
-### asr/
-Audio transcription sử dụng Sherpa-ONNX:
-- `audio_utils.py`: Preprocessing audio (convert format, normalize)
-- `sherpa_loader.py`: Load ASR models (singleton pattern)
-- `transcriber.py`: Transcribe audio thành text
+## embedding/
+`embedder.py`: `OpenAIEmbedder`, chia lô 20 đoạn, chạy song song có giới hạn (`CONCURRENCY_LIMIT`).
 
-### embedding/
-Tạo embeddings bằng OpenAI:
-- `embedder.py`: OpenAI embedder implementation
-
-### ingestion/
-Điều phối ETL pipeline:
-- `ingestion_service.py`: Main service orchestrate toàn bộ flow
-
-### loaders/
-Loaders cho các loại files:
-- `base.py`: Abstract base class
-- `pdf_loader.py`: Load và extract text từ PDF
-- `audio_loader.py`: Load và transcribe audio
-
-### processing/
-Xử lý văn bản:
-- `cleaner.py`: Làm sạch và normalize text
-- `chunker.py`: Chia văn bản thành chunks
-- `deduplicator.py`: Loại bỏ chunks trùng lặp
-
-## Sử dụng
-
-```python
-from app.services.ingestion import IngestionService
-from app.schemas import IngestRequest
-
-service = IngestionService()
-request = IngestRequest(source="file.pdf", type="pdf")
-result = await service.ingest(request)
-```
-
-## Luồng xử lý
-
-1. Load document (PDFLoader hoặc AudioLoader)
-2. Clean text (TextCleaner)
-3. Chunk text (Chunker)
-4. Deduplicate (Deduplicator)
-5. Generate embeddings (OpenAIEmbedder)
-6. Save to databases (repositories)
+## asr/
+Tiền xử lý audio, VAD (Silero), Sherpa-ONNX, khôi phục dấu câu.

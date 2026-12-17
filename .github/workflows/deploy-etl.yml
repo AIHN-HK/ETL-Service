@@ -39,13 +39,9 @@ jobs:
             APP_ENV=production
             DEBUG=false
             LOG_LEVEL=INFO
-            HOST=0.0.0.0
-            PORT=8002
+            PORT=8001
+            INTERNAL_API_KEY=${{ secrets.ETL_INTERNAL_API_KEY }}
             
-            MONGO_SERVER=knowledge_mongodb
-            MONGO_PORT=27017
-            MONGO_INITDB_ROOT_USERNAME=${{ secrets.MONGO_INITDB_ROOT_USERNAME }}
-            MONGO_INITDB_ROOT_PASSWORD=${{ secrets.MONGO_INITDB_ROOT_PASSWORD }}
             MONGO_DB=knowledge_ingestion
             MONGODB_URI=${{ secrets.MONGODB_URI }}
             
@@ -59,18 +55,19 @@ jobs:
             CHUNK_SIZE=1000
             CHUNK_OVERLAP=200
             CONCURRENCY_LIMIT=5
-            MAX_RETRY=3
+            MAX_UPLOAD_MB=200
+            PROCESS_CONCURRENCY=2
             EOF
             
             echo "Building and deploying ETL Pipeline..."
-            docker-compose down etl-pipeline
-            docker-compose build --no-cache etl-pipeline
-            docker-compose up -d etl-pipeline
+            docker-compose down etl
+            docker-compose build --no-cache etl
+            docker-compose up -d etl
             
             echo "Waiting for ETL Pipeline to be ready..."
             for i in {1..24}; do
               sleep 5
-              if curl -s -f http://localhost:8002/health > /dev/null 2>&1; then
+              if curl -s -f http://localhost:8001/health > /dev/null 2>&1; then
                 echo "Health check passed!"
                 exit 0
               fi
@@ -78,5 +75,5 @@ jobs:
             done
             
             echo "Health check failed after 120 seconds"
-            docker-compose logs --tail=50 etl-pipeline
+            docker-compose logs --tail=50 etl
             exit 1

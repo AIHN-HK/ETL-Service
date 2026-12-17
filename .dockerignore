@@ -41,6 +41,7 @@ docker-compose*.yml
 docs/
 *.md
 !README.md
+!app/prompts/*.md
 
 # Temporary files
 *.log

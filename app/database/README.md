@@ -1,43 +1,26 @@
 # Database Package
 
-Package quản lý kết nối và thao tác với databases (Elasticsearch và MongoDB).
-
-## Nhiệm vụ
-
-- Kết nối và quản lý Elasticsearch (lưu vectors)
-- Kết nối và quản lý MongoDB (lưu metadata)
-- Implement repository pattern cho abstraction
+Repository cho MongoDB và Qdrant. Cả hai là hạ tầng của AI-Service (`chatbot_mongo`, `chatbot_qdrant`): ETL ghi, AI-Service đọc.
 
 ## Files
 
-### elasticsearch.py
-Repository cho Elasticsearch:
-- `VectorRepository`: Abstract base class
-- `ElasticsearchVectorRepository`: Implementation
-- Tự động tạo index với mapping cho dense vectors
-- Hỗ trợ bulk indexing và vector search (kNN)
-
 ### mongodb.py
-Repository cho MongoDB:
-- `MetadataRepository`: Abstract base class
-- `MongoMetadataRepository`: Implementation
-- Lưu và truy vấn metadata documents
-- Xử lý connection errors
+- `DocumentRepository` (abstract) và `MongoDocumentRepository`.
+- Vị trí: db `knowledge_ingestion`, collection `documents`, một bản ghi cho mỗi file tải lên.
+- Thao tác:
+  - `insert`: trùng `file.sha256` thì báo `DuplicateDocumentError`;
+  - `get`, `list` (lọc, tìm tên, phân trang), `delete`;
+  - `update(..., only_if_status=[...])`: đổi trạng thái nguyên tử;
+  - `fail_stale_processing`, `stats` (`$facet`), `ping`.
+- Index: `file.sha256` (unique), `status`, `category`, `created_at`. Tạo lúc khởi động.
 
-## Sử dụng
+### qdrant.py
+- `VectorRepository` (abstract) và `QdrantVectorRepository` (`AsyncQdrantClient`).
+- Vị trí: collection `knowledge_vectors`, 1536 chiều, cosine. Mỗi điểm là một đoạn.
+- Thao tác:
+  - `upsert_chunks`, `delete_by_doc`;
+  - `set_payload_by_doc`: đăng/gỡ, sửa tên/nhóm/tags mà không embed lại;
+  - `list_chunks`, `search` (`query_points` + filter), `ping`.
+- Payload index (keyword): `doc_id`, `status`, `category`, `tags`, `source_type`. Tạo lúc khởi động.
 
-```python
-from app.database import ElasticsearchVectorRepository, MongoMetadataRepository
-
-vector_repo = ElasticsearchVectorRepository()
-await vector_repo.save_vectors(vectors, chunk_ids, texts, ...)
-
-metadata_repo = MongoMetadataRepository()
-await metadata_repo.save_metadata(metadata_doc)
-```
-
-## Lưu ý
-
-- Elasticsearch index được tạo tự động với mapping cho dense vectors
-- MongoDB collection `metadata` được tạo tự động khi insert đầu tiên
-- Cả hai repositories đều async và xử lý errors gracefully
+Test dùng bản giả trong RAM của hai interface này (`tests/unit/conftest.py`).

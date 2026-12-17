@@ -1,128 +1,133 @@
-"""Qdrant vector repository implementation."""
+"""Qdrant vector repository (collection knowledge_vectors, shared with AI-Service).
+
+Each point is one chunk. Payload: doc_id, chunk_id, chunk_index, content, title, source_type,
+category, tags, status, created_at. AI-Service filters on status == "published".
+"""
 from abc import ABC, abstractmethod
 from typing import List, Optional
-from datetime import datetime
-from qdrant_client import QdrantClient
-from qdrant_client.http import models
-from qdrant_client.http.models import Distance, VectorParams, PointStruct
+
+from qdrant_client import AsyncQdrantClient
+from qdrant_client.http import models as qm
+
 from app.core.config import settings
-from app.schemas.vector_document import VectorDocument
 from app.core.logging import logger
+from app.schemas.document import utcnow
+
+KEYWORD_INDEXES = ("doc_id", "status", "category", "tags", "source_type")
 
 
 class VectorRepository(ABC):
-    """Base class for vector repositories."""
-    
+    """Chunk vectors. Implemented by Qdrant here and by an in-memory fake in tests."""
+
     @abstractmethod
-    async def save_vectors(self, vectors: List[List[float]], ids: List[str], texts: List[str]):
-        """Save vectors to the repository."""
-        pass
-    
+    async def ensure_collection(self) -> None: ...
+
     @abstractmethod
-    async def search(self, query_vector: List[float], top_k: int) -> List[str]:
-        """Search for similar vectors."""
-        pass
+    async def upsert_chunks(self, doc_id: str, chunk_ids: List[str], texts: List[str],
+                            vectors: List[List[float]], payload: dict) -> None:
+        """payload holds the document-level fields copied to every chunk (title, category, ...)."""
+
+    @abstractmethod
+    async def delete_by_doc(self, doc_id: str) -> None: ...
+
+    @abstractmethod
+    async def set_payload_by_doc(self, doc_id: str, payload: dict) -> None: ...
+
+    @abstractmethod
+    async def list_chunks(self, doc_id: str) -> List[dict]:
+        """All chunk payloads of a document, ordered by chunk_index."""
+
+    @abstractmethod
+    async def search(self, vector: List[float], top_k: int, filters: dict) -> List[dict]:
+        """filters: field -> exact value (None values ignored). Returns payload + 'score'."""
+
+    @abstractmethod
+    async def ping(self) -> bool: ...
+
+
+def _doc_filter(doc_id: str) -> qm.Filter:
+    return qm.Filter(must=[qm.FieldCondition(key="doc_id", match=qm.MatchValue(value=doc_id))])
 
 
 class QdrantVectorRepository(VectorRepository):
-    """Qdrant Cloud implementation of vector repository."""
-    
-    def __init__(self):
-        self.client = QdrantClient(
-            url=settings.QDRANT_URL,
-            api_key=settings.QDRANT_API_KEY,
-        )
-        self.collection_name = settings.QDRANT_COLLECTION
-        self._ensure_collection()
-        logger.info(f"Initialized Qdrant repository: {settings.QDRANT_URL}, collection: {self.collection_name}")
+    def __init__(self, url: str = None, api_key: Optional[str] = None, collection: str = None):
+        self.client = AsyncQdrantClient(url=url or settings.QDRANT_URL,
+                                        api_key=api_key or settings.QDRANT_API_KEY or None,
+                                        timeout=30)
+        self.collection_name = collection or settings.QDRANT_COLLECTION
+        logger.info(f"Qdrant repository: {url or settings.QDRANT_URL}, collection={self.collection_name}")
 
-    def _ensure_collection(self):
-        """Create collection if it doesn't exist."""
-        collections = self.client.get_collections().collections
-        exists = any(c.name == self.collection_name for c in collections)
-        
-        if not exists:
-            self.client.create_collection(
+    async def ensure_collection(self) -> None:
+        if not await self.client.collection_exists(self.collection_name):
+            await self.client.create_collection(
                 collection_name=self.collection_name,
-                vectors_config=VectorParams(
-                    size=1536,  # text-embedding-3-small dimension
-                    distance=Distance.COSINE
-                )
+                vectors_config=qm.VectorParams(size=settings.EMBEDDING_DIM, distance=qm.Distance.COSINE),
             )
             logger.info(f"Created Qdrant collection: {self.collection_name}")
+        info = await self.client.get_collection(self.collection_name)
+        existing = set((info.payload_schema or {}).keys())
+        for field in KEYWORD_INDEXES:
+            if field not in existing:
+                await self.client.create_payload_index(
+                    self.collection_name, field_name=field, field_schema=qm.PayloadSchemaType.KEYWORD
+                )
 
-    async def save_vectors(
-        self,
-        vectors: List[List[float]],
-        chunk_ids: List[str],
-        texts: List[str],
-        doc_id: str,
-        source_type: str,
-        chunk_indices: List[int] = None,
-        title: str = None,
-        source: str = None
-    ):
-        """
-        Save multiple vectors to Qdrant.
-        
-        Args:
-            vectors: List of embedding vectors
-            chunk_ids: List of unique chunk IDs
-            texts: List of chunk texts
-            doc_id: Document ID (to link with MongoDB metadata)
-            source_type: Type of source file ("pdf", "audio", etc.)
-            chunk_indices: Optional list of chunk indices (defaults to 0, 1, 2...)
-            title: Optional document title
-            source: Optional source file path
-        """
-        if chunk_indices is None:
-            chunk_indices = list(range(len(vectors)))
-        
-        if len(vectors) != len(chunk_ids) or len(vectors) != len(texts):
-            raise ValueError("All input lists must have the same length")
-        
-        created_at = datetime.utcnow().isoformat()
-        
-        points = []
-        for i, (vector, chunk_id, text, chunk_index) in enumerate(zip(vectors, chunk_ids, texts, chunk_indices)):
-            payload = {
-                "chunk_id": chunk_id,
-                "doc_id": doc_id,
-                "content": text,
-                "source_type": source_type,
-                "chunk_index": chunk_index,
-                "title": title,
-                "source": source,
-                "created_at": created_at
-            }
-            # Remove None values
-            payload = {k: v for k, v in payload.items() if v is not None}
-            
-            points.append(PointStruct(
-                id=chunk_id,  # Use UUID string as point ID
-                vector=vector,
-                payload=payload
-            ))
-        
-        if points:
-            # Qdrant client is sync, but we wrap it for async interface
-            self.client.upsert(
-                collection_name=self.collection_name,
-                points=points
+    async def upsert_chunks(self, doc_id, chunk_ids, texts, vectors, payload):
+        if not (len(chunk_ids) == len(texts) == len(vectors)):
+            raise ValueError("chunk_ids, texts and vectors must have the same length")
+        created_at = utcnow().isoformat()
+        points = [
+            qm.PointStruct(
+                id=cid,
+                vector=vec,
+                payload={**payload, "doc_id": doc_id, "chunk_id": cid, "chunk_index": i,
+                         "content": text, "created_at": created_at},
             )
-            logger.info(f"Saved {len(points)} chunks to Qdrant for doc_id: {doc_id}")
-        else:
-            logger.warning("No points to save to Qdrant")
+            for i, (cid, text, vec) in enumerate(zip(chunk_ids, texts, vectors))
+        ]
+        for start in range(0, len(points), 256):
+            await self.client.upsert(self.collection_name, points=points[start:start + 256], wait=True)
+        logger.info(f"Saved {len(points)} chunks to Qdrant for doc_id={doc_id}")
 
-    async def search(self, query_vector: List[float], top_k: int) -> List[str]:
-        """Search for similar vectors in Qdrant using cosine similarity."""
-        results = self.client.search(
-            collection_name=self.collection_name,
-            query_vector=query_vector,
-            limit=top_k
+    async def delete_by_doc(self, doc_id: str) -> None:
+        await self.client.delete(
+            self.collection_name, points_selector=qm.FilterSelector(filter=_doc_filter(doc_id)), wait=True
         )
-        return [hit.payload.get("content", "") for hit in results]
 
-    async def close(self):
-        """Close the Qdrant client."""
-        self.client.close()
+    async def set_payload_by_doc(self, doc_id: str, payload: dict) -> None:
+        await self.client.set_payload(
+            self.collection_name, payload=payload, points=_doc_filter(doc_id), wait=True
+        )
+
+    async def list_chunks(self, doc_id: str) -> List[dict]:
+        out: List[dict] = []
+        offset = None
+        while True:
+            points, offset = await self.client.scroll(
+                self.collection_name, scroll_filter=_doc_filter(doc_id), limit=256,
+                offset=offset, with_payload=True, with_vectors=False,
+            )
+            out.extend(p.payload or {} for p in points)
+            if offset is None:
+                break
+        out.sort(key=lambda p: p.get("chunk_index", 0))
+        return out
+
+    async def search(self, vector, top_k, filters):
+        must = [qm.FieldCondition(key=k, match=qm.MatchValue(value=v)) for k, v in filters.items() if v]
+        res = await self.client.query_points(
+            self.collection_name, query=vector, limit=top_k,
+            query_filter=qm.Filter(must=must) if must else None, with_payload=True,
+        )
+        return [{**(p.payload or {}), "score": p.score} for p in res.points]
+
+    async def ping(self) -> bool:
+        try:
+            await self.client.get_collections()
+            return True
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Qdrant ping failed: {e}")
+            return False
+
+    async def close(self) -> None:
+        await self.client.close()

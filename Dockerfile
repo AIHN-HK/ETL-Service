@@ -18,6 +18,5 @@ COPY . .
 # Create model directory (for Sherpa-ONNX models)
 RUN mkdir -p /app/model
 
-# Default command (có thể override trong docker-compose.yml)
-# CMD được set trong docker-compose.yml để flexible hơn
-CMD ["python", "--version"]
+EXPOSE 8001
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]

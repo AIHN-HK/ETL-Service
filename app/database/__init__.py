@@ -1,9 +1,9 @@
-from app.database.mongodb import MetadataRepository, MongoMetadataRepository
+from app.database.mongodb import DocumentRepository, MongoDocumentRepository
 from app.database.qdrant import VectorRepository, QdrantVectorRepository
 
 __all__ = [
-    "MetadataRepository",
-    "MongoMetadataRepository",
+    "DocumentRepository",
+    "MongoDocumentRepository",
     "VectorRepository",
     "QdrantVectorRepository",
 ]

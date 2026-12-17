@@ -1,78 +1,46 @@
-import shutil
+"""Legacy one-shot ingestion, kept for batch scripts. CMS uses /v1/documents instead.
+
+Creates a document like POST /v1/documents but processes it before answering. The document ends
+in 'draft' (publish it from the CMS or POST /v1/documents/{id}/publish).
+"""
 import json
-import os
-import uuid
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, BackgroundTasks
-from app.schemas import IngestRequest, IngestResult
-from app.services.ingestion import IngestionService
-from app.core.config import settings
-from app.core.logging import logger
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+
+from app.api.deps import get_document_service
+from app.core.config import CATEGORIES
+from app.schemas import IngestResult
+from app.services.documents import DocumentService
 
 router = APIRouter()
 
 
-@router.post("/", response_model=IngestResult)
+@router.post("/", response_model=IngestResult, summary="Nạp một file và xử lý ngay (cho script)")
 async def ingest(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    type: str = Form(...),
-    metadata: Optional[str] = Form(default="{}"),
+    type: Optional[str] = Form(default=None, description="Bỏ qua: loại suy từ đuôi file"),
+    metadata: Optional[str] = Form(default="{}", description='JSON, ví dụ {"category": "nghe", "tags": "a,b"}'),
+    svc: DocumentService = Depends(get_document_service),
 ):
-    """
-    Ingest a document via file upload.
-    """
-    service = IngestionService()
-    
-    # Create temp file
-    file_ext = Path(file.filename).suffix
-    temp_filename = f"upload_{uuid.uuid4()}{file_ext}"
-    temp_path = settings.DATA_DIR / "uploads" / temp_filename
-    
-    # Ensure uploads dir exists
-    temp_path.parent.mkdir(parents=True, exist_ok=True)
-    
     try:
-        # Save uploaded file
-        with temp_path.open("wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-            
-        logger.info(f"Saved upload to: {temp_path}")
-        
-        # Parse metadata
-        try:
-            metadata_dict = json.loads(metadata)
-        except json.JSONDecodeError:
-            metadata_dict = {}
+        meta = json.loads(metadata or "{}")
+        if not isinstance(meta, dict):
+            meta = {}
+    except json.JSONDecodeError:
+        meta = {}
+    category = meta.get("category") if meta.get("category") in CATEGORIES else "khac"
 
-        # Create request object
-        request = IngestRequest(
-            source=str(temp_path),
-            type=type,
-            metadata=metadata_dict,
-            title=file.filename
-        )
-        
-        # Process
-        if type.lower() in ["faq", "json"]:
-            result = await service.ingest_faq(request)
-        else:
-            result = await service.ingest(request)
-        
-        return result
-
-    except Exception as e:
-        logger.error(f"Error processing upload: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-    
-    finally:
-        # Auto-delete temp file after processing (success or failure)
-        if temp_path.exists():
-            try:
-                temp_path.unlink()
-                logger.info(f"Deleted temp file: {temp_path}")
-            except Exception as del_err:
-                logger.warning(f"Failed to delete temp file {temp_path}: {del_err}")
+    doc = await svc.create_upload(filename=file.filename or "", stream=file, category=category,
+                                  title=meta.get("title"), tags=meta.get("tags"),
+                                  description=meta.get("description", ""))
+    doc = await svc.process(doc.id)
+    ok = doc is not None and doc.status == "draft"
+    return IngestResult(
+        status="success" if ok else "error",
+        chunks_count=doc.chunks_count if ok else 0,
+        embeddings_count=doc.chunks_count if ok else 0,
+        indexed_docs=1 if ok else 0,
+        document_id=doc.id if doc else None,
+        errors=[] if ok else [doc.error if doc and doc.error else "processing failed"],
+    )
