@@ -158,9 +158,10 @@ archive/                 # Elasticsearch, setup hạ tầng riêng, tài liệu 
 
 ## Triển khai
 
-`.github/workflows/deploy-etl.yml` chạy khi merge PR vào `main`:
-- SSH lên VPS;
-- tạo `.env` từ secrets (`MONGODB_URI`, `QDRANT_*`, `OPENAI_API_KEY`, `ETL_INTERNAL_API_KEY`);
-- `docker-compose up -d etl`.
+Nhóm tự host bằng Docker Compose, không có CI/CD.
 
-Trên VPS phải có sẵn mạng `chatbot-service_chatbot_network`, tức là compose của AI-Service phải chạy trước.
+1. Chạy `mongodb` và `qdrant` trong `chatbot-service/` trước. Compose đó tạo mạng `chatbot-service_chatbot_network` mà ETL dùng.
+2. Điền `.env` theo `.env.example`. Đặt `INTERNAL_API_KEY` trùng với key Backend gửi sang; để trống thì `/v1` mở cho mọi người gọi khi `APP_ENV=development`, còn lại trả 503.
+3. Chạy `docker compose up -d --build`, rồi kiểm tra `curl localhost:8001/health`.
+
+Cập nhật bản mới: `git pull` rồi chạy lại bước 3.
