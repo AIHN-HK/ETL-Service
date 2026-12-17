@@ -1,4 +1,5 @@
 """Audio file loader using Sherpa-ONNX ASR."""
+import asyncio
 from pathlib import Path
 from app.services.loaders.base import Loader
 from app.core.logging import logger
@@ -55,7 +56,8 @@ class AudioLoader(Loader):
             
             # 2. Preprocess audio (convert to numpy array)
             logger.debug("Preprocessing audio...")
-            samples = read_audio_file(audio_bytes)
+            # CPU-heavy sync calls run in a thread so the API stays responsive during transcription
+            samples = await asyncio.to_thread(read_audio_file, audio_bytes)
             
             # 3. Validate audio format
             is_valid, error_msg = validate_audio_format(samples)
@@ -63,11 +65,11 @@ class AudioLoader(Loader):
                 raise LoaderError(f"Invalid audio format: {error_msg}")
             
             # 4. Ensure model is loaded
-            self._ensure_model_loaded()
+            await asyncio.to_thread(self._ensure_model_loaded)
             
             # 5. Transcribe audio
             logger.info("Transcribing audio with Sherpa-ONNX...")
-            text = transcribe_audio(self.model, samples)
+            text = await asyncio.to_thread(transcribe_audio, self.model, samples)
             
             if not text or not text.strip():
                 logger.warning(f"No text transcribed from audio: {audio_path.name}")

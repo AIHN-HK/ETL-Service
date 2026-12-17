@@ -1,4 +1,5 @@
 """Video loader using ffmpeg and AudioLoader."""
+import asyncio
 from pathlib import Path
 import tempfile
 import os
@@ -38,13 +39,13 @@ class VideoLoader(Loader):
             logger.info(f"Extracting audio from video: {video_path.name}")
             
             # Extract audio (16kHz, mono, pcm_s16le) for best ASR compatibility
-            (
+            stream = (
                 ffmpeg
                 .input(str(video_path))
                 .output(temp_audio_path, ac=1, ar=16000, format='wav', loglevel="error")
                 .overwrite_output()
-                .run(capture_stdout=True, capture_stderr=True)
             )
+            await asyncio.to_thread(stream.run, capture_stdout=True, capture_stderr=True)
             
             # Transcribe extracted audio
             logger.info("Audio extraction complete. Starting transcription...")

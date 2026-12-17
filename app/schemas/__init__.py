@@ -1,11 +1,21 @@
-from app.schemas.ingest_request import IngestRequest
 from app.schemas.ingest_result import IngestResult
-from app.schemas.vector_document import VectorDocument
-from app.schemas.metadata_document import MetadataDocument
+from app.schemas.document import (
+    Chunk,
+    Document,
+    DocumentPage,
+    DocumentPatch,
+    FileInfo,
+    SearchHit,
+    SearchRequest,
+)
 
 __all__ = [
-    "IngestRequest",
     "IngestResult",
-    "VectorDocument",
-    "MetadataDocument",
+    "Chunk",
+    "Document",
+    "DocumentPage",
+    "DocumentPatch",
+    "FileInfo",
+    "SearchHit",
+    "SearchRequest",
 ]

@@ -2,6 +2,8 @@
 import re
 from app.core.logging import logger
 
+_PRIVATE_USE = re.compile("[\ue000-\uf8ff]")
+
 
 class TextCleaner:
     """Clean and normalize text content (lightweight version for MVP)."""
@@ -24,6 +26,9 @@ class TextCleaner:
         if not text:
             return ""
         
+        # PDF bullet icons come out as Private Use Area glyphs (e.g. U+E12C, U+F0B7): keep them as list dashes
+        text = _PRIVATE_USE.sub(' - ', text)
+
         # Normalize whitespace: multiple spaces/newlines/tabs -> single space
         text = re.sub(r'\s+', ' ', text)
         
