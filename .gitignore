@@ -137,3 +137,6 @@ docs/INFRASTRUCTURE.md
 # Local data & docs
 realdata/
 docs/
+
+# Code cũ: chỉ giữ trên máy, không đưa vào repo
+archive/
