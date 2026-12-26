@@ -11,6 +11,7 @@ from app.services.loaders import Loader, PDFLoader, AudioLoader, DocxLoader, Vid
 from app.services.processing import TextCleaner, Chunker, Deduplicator
 from app.services.embedding import OpenAIEmbedder, Embedder
 from app.core import exceptions
+from app.core.config import settings
 from app.core.logging import logger
 
 
@@ -45,13 +46,19 @@ class IngestionService:
         if not path.exists():
             raise exceptions.LoaderError(f"File not found: {path.name}")
         if source_type == "faq":
-            return self._faq_chunks(path)
+            with path.open("rb") as stream:
+                raw = stream.read(settings.MAX_DOCUMENT_CHARS + 1)
+            if len(raw) > settings.MAX_DOCUMENT_CHARS:
+                raise exceptions.ProcessingError("FAQ file exceeds the document byte limit")
+            return self._faq_chunks(raw)
 
         loader = self.loaders.get(source_type)
         if not loader:
             raise exceptions.LoaderError(f"No loader for type: {source_type}")
 
         text = await loader.load(str(path))
+        if len(text) > settings.MAX_DOCUMENT_CHARS:
+            raise exceptions.ProcessingError("Extracted text exceeds the document character limit")
         if not text or not text.strip():
             raise exceptions.LoaderError(f"No content extracted from: {path.name}")
         logger.debug(f"Loaded {len(text)} characters from {source_type}")
@@ -66,9 +73,9 @@ class IngestionService:
         return unique_chunks
 
     @staticmethod
-    def _faq_chunks(path: Path) -> List[str]:
+    def _faq_chunks(raw: bytes) -> List[str]:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(raw.decode("utf-8"))
         except Exception as e:
             raise exceptions.LoaderError(f"Invalid JSON file: {e}")
         if not isinstance(data, list):
@@ -82,6 +89,8 @@ class IngestionService:
             answer = str(item.get("answer", "")).strip()
             topic = item.get("topic", "General")
             if question and answer:
+                if len(chunks) >= settings.MAX_DOCUMENT_CHUNKS:
+                    raise exceptions.ProcessingError("FAQ exceeds the document chunk limit")
                 chunks.append(f"Topic: {topic}\nQuestion: {question}\nAnswer: {answer}")
         if not chunks:
             raise exceptions.ProcessingError("No valid FAQ items found")

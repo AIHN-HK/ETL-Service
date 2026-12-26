@@ -1,8 +1,12 @@
 """Docx document loader using python-docx."""
+from io import BytesIO
 from pathlib import Path
+from shutil import copyfileobj
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import docx
 from app.services.loaders.base import Loader
 from app.core.logging import logger
+from app.core.config import settings
 from app.core.exceptions import LoaderError
 
 
@@ -28,20 +32,42 @@ class DocxLoader(Loader):
             raise LoaderError(f"File not found: {file_path}")
         
         try:
-            doc = docx.Document(str(file_path))
+            bounded_archive = BytesIO()
+            with ZipFile(file_path) as archive, ZipFile(bounded_archive, "w") as normalized:
+                entries = archive.infolist()
+                if (len(entries) > settings.MAX_DOCX_ENTRIES or
+                        sum(e.file_size for e in entries) > settings.MAX_DOCX_EXPANDED_MB * 1024**2):
+                    raise LoaderError("DOCX expanded archive limit exceeded")
+                # Repack into a bounded stored archive, so the parser never decompresses
+                # entries in one unbounded read based on untrusted ZIP metadata.
+                for entry in entries:
+                    if entry.compress_type not in {ZIP_STORED, ZIP_DEFLATED}:
+                        raise LoaderError("Unsupported DOCX compression method")
+                    with archive.open(entry) as source, normalized.open(entry.filename, "w") as output:
+                        copyfileobj(source, output, length=64 * 1024)
+            bounded_archive.seek(0)
+            doc = docx.Document(bounded_archive)
             texts = []
+            chars = 0
+
+            def append_text(text: str):
+                nonlocal chars
+                text = text.strip()
+                if text:
+                    chars += len(text) + (1 if texts else 0)
+                    if chars > settings.MAX_DOCUMENT_CHARS:
+                        raise LoaderError("DOCX text limit exceeded")
+                    texts.append(text)
             
             for para in doc.paragraphs:
-                if para.text and para.text.strip():
-                    texts.append(para.text.strip())
+                append_text(para.text)
             
             # Also extract text from tables
             for table in doc.tables:
                 for row in table.rows:
                     for cell in row.cells:
                         for para in cell.paragraphs:
-                             if para.text and para.text.strip():
-                                texts.append(para.text.strip())
+                            append_text(para.text)
 
             if not texts:
                 raise LoaderError(f"No text extracted from DOCX: {file_path}")

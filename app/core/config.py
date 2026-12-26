@@ -56,6 +56,17 @@ class Settings(BaseSettings):
     CHUNK_SIZE: int = Field(default=1000, alias="CHUNK_SIZE")
     CHUNK_OVERLAP: int = Field(default=200, alias="CHUNK_OVERLAP")
 
+    # Per-document resource budgets (also enforced before expensive work).
+    MAX_DOCUMENT_CHARS: int = Field(default=500_000, gt=0)
+    MAX_DOCUMENT_CHUNKS: int = Field(default=500, gt=0)
+    MAX_EMBEDDING_TOKENS: int = Field(default=500_000, gt=0)
+    EMBEDDING_TIMEOUT_SECONDS: int = Field(default=180, gt=0)
+    MAX_PDF_PAGES: int = Field(default=300, gt=0)
+    MAX_DOCX_EXPANDED_MB: int = Field(default=50, gt=0)
+    MAX_DOCX_ENTRIES: int = Field(default=2_000, gt=0)
+    MAX_MEDIA_DURATION_SECONDS: int = Field(default=1_800, gt=0)
+    MEDIA_TIMEOUT_SECONDS: int = Field(default=120, gt=0)
+
     # Advanced Processing Config
     CONCURRENCY_LIMIT: int = Field(default=5, alias="CONCURRENCY_LIMIT")
     MAX_RETRY: int = Field(default=3, alias="MAX_RETRY")

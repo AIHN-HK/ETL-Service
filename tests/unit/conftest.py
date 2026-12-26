@@ -58,14 +58,16 @@ class FakeDocs(DocumentRepository):
         self.rows[doc_id] = d.model_copy(update={**fields, "updated_at": utcnow()})
         return self.rows[doc_id].model_copy(deep=True)
 
-    async def delete(self, doc_id):
+    async def delete(self, doc_id, *, only_if_status):
+        if doc_id not in self.rows or self.rows[doc_id].status != only_if_status:
+            return False
         return self.rows.pop(doc_id, None) is not None
 
-    async def fail_stale_processing(self, reason):
+    async def fail_stale_processing(self, reason, *, before):
         n = 0
         for k, d in list(self.rows.items()):
-            if d.status == "processing":
-                self.rows[k] = d.model_copy(update={"status": "failed", "error": reason})
+            if d.status == "processing" and d.updated_at < before:
+                self.rows[k] = d.model_copy(update={"status": "failed", "error": reason, "chunks_count": 0})
                 n += 1
         return n
 
@@ -103,8 +105,9 @@ class FakeVectors(VectorRepository):
             if p["payload"]["doc_id"] == doc_id:
                 p["payload"].update(payload)
 
-    async def list_chunks(self, doc_id):
-        return sorted((dict(p["payload"]) for p in self.points.values() if p["payload"]["doc_id"] == doc_id),
+    async def list_chunks(self, doc_id, *, offset, limit):
+        return sorted((dict(p["payload"]) for p in self.points.values() if p["payload"]["doc_id"] == doc_id
+                       and offset <= p["payload"]["chunk_index"] < offset + limit),
                       key=lambda p: p["chunk_index"])
 
     async def search(self, vector, top_k, filters):

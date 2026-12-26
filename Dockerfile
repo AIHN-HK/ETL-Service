@@ -16,7 +16,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Create model directory (for Sherpa-ONNX models)
-RUN mkdir -p /app/model
+RUN groupadd --system etluser && useradd --system --gid etluser --home-dir /app etluser \
+    && mkdir -p /app/model /app/data && chown -R etluser:etluser /app/model /app/data
+USER etluser
 
-EXPOSE 8001
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
+EXPOSE 8002
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8002"]

@@ -208,12 +208,18 @@ async def test_processing_document_cannot_be_deleted_or_reprocessed(env):
 
 
 async def test_startup_fails_stale_processing(env):
+    from datetime import timedelta
+    from app.schemas.document import utcnow
+
     doc = await env.create_upload(filename="x.pdf", stream=_Bytes(b"abc"), category="nghe")
+    recent = await env.create_upload(filename="fresh.pdf", stream=_Bytes(b"fresh"), category="nghe")
+    env.docs.rows[doc.id].updated_at = utcnow() - timedelta(minutes=31)
     app = create_app(lambda: env)
     with TestClient(app, headers={"X-Internal-Key": "test-internal-key"}) as c:
         got = c.get(f"/v1/documents/{doc.id}").json()
         assert got["status"] == "failed"
         assert "khởi động lại" in got["error"]
+        assert c.get(f"/v1/documents/{recent.id}").json()["status"] == "processing"
 
 
 class _Bytes:

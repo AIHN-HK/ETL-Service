@@ -1,6 +1,7 @@
 """MongoDB repository for CMS documents (db knowledge_ingestion, collection documents)."""
 import re
 from abc import ABC, abstractmethod
+from datetime import datetime
 from typing import Any, Iterable, Optional
 
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -41,11 +42,11 @@ class DocumentRepository(ABC):
         is one of them (atomic state transition). Returns the new document, or None if nothing matched."""
 
     @abstractmethod
-    async def delete(self, doc_id: str) -> bool: ...
+    async def delete(self, doc_id: str, *, only_if_status: str) -> bool: ...
 
     @abstractmethod
-    async def fail_stale_processing(self, reason: str) -> int:
-        """Mark documents left in 'processing' (service restarted mid-job) as failed."""
+    async def fail_stale_processing(self, reason: str, *, before: datetime) -> int:
+        """Fail only processing documents last updated before the cutoff."""
 
     @abstractmethod
     async def stats(self) -> dict: ...
@@ -119,14 +120,14 @@ class MongoDocumentRepository(DocumentRepository):
         )
         return _from_mongo(raw) if raw else None
 
-    async def delete(self, doc_id: str) -> bool:
-        res = await self.col.delete_one({"_id": doc_id})
+    async def delete(self, doc_id: str, *, only_if_status: str) -> bool:
+        res = await self.col.delete_one({"_id": doc_id, "status": only_if_status})
         return res.deleted_count == 1
 
-    async def fail_stale_processing(self, reason: str) -> int:
+    async def fail_stale_processing(self, reason: str, *, before: datetime) -> int:
         res = await self.col.update_many(
-            {"status": "processing"},
-            {"$set": {"status": "failed", "error": reason, "updated_at": utcnow()}},
+            {"status": "processing", "updated_at": {"$lt": before}},
+            {"$set": {"status": "failed", "error": reason, "chunks_count": 0, "updated_at": utcnow()}},
         )
         return res.modified_count
 

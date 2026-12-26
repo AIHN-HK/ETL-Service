@@ -8,6 +8,19 @@ from app.core.logging import logger
 from app.core.exceptions import EmbeddingError
 
 
+def validate_embedding_budget(texts: List[str]) -> None:
+    if len(texts) > settings.MAX_DOCUMENT_CHUNKS:
+        raise EmbeddingError("Document chunk limit exceeded")
+    # UTF-8 bytes conservatively bound byte-level BPE tokens without downloading
+    # a tokenizer vocabulary at runtime. Reject rather than truncate documents.
+    budget = settings.MAX_EMBEDDING_TOKENS
+    for text in texts:
+        size = len(text.encode("utf-8"))
+        budget -= size
+        if budget < 0 or size > 8191:
+            raise EmbeddingError("Embedding token limit exceeded")
+
+
 class Embedder(ABC):
     """Base class for embedders."""
     
@@ -40,33 +53,24 @@ class OpenAIEmbedder(Embedder):
         if not texts:
             return []
         
-        try:
-            # OpenAI recommends batching inputs in a single request for best performance.
-            # However, if the list is huge, we might hit token limits.
-            # Strategy: Split into batches (e.g., 20 texts per request) and run batches in parallel.
-            BATCH_SIZE = 20
-            batches = [texts[i:i + BATCH_SIZE] for i in range(0, len(texts), BATCH_SIZE)]
-            
-            logger.debug(f"Splitting {len(texts)} texts into {len(batches)} batches for parallel embedding")
-            
-            async def process_batch(batch_texts):
-                async with self.semaphore:  # Buffer Parallel logic: acquire slot
+        validate_embedding_budget(texts)
+
+        async def generate():
+            embeddings = []
+            # One batch at a time per document; semaphore still bounds concurrent jobs.
+            for offset in range(0, len(texts), 20):
+                async with self.semaphore:
                     response = await self.client.embeddings.create(
                         model=self.model,
-                        input=batch_texts,
+                        input=texts[offset:offset + 20],
                     )
-                    return [item.embedding for item in response.data]
-
-            # Run all batches concurrently (bounded by semaphore)
-            tasks = [process_batch(batch) for batch in batches]
-            results = await asyncio.gather(*tasks)
-            
-            # Flatten results
-            embeddings = [emb for batch_result in results for emb in batch_result]
-            
-            logger.info(f"Generated {len(embeddings)} embeddings successfully")
+                embeddings.extend(item.embedding for item in response.data)
             return embeddings
-            
+
+        try:
+            return await asyncio.wait_for(generate(), settings.EMBEDDING_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError as e:
+            raise EmbeddingError("Embedding deadline exceeded") from e
         except Exception as e:
             logger.error(f"Failed to generate embeddings: {str(e)}")
             raise EmbeddingError(f"Embedding generation failed: {str(e)}") from e

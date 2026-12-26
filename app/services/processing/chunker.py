@@ -3,6 +3,7 @@ from typing import List
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.exceptions import ProcessingError
 
 
 class Chunker:
@@ -47,7 +48,13 @@ class Chunker:
         if not text or not text.strip():
             return []
         
+        if len(text) > settings.MAX_DOCUMENT_CHARS:
+            raise ProcessingError("Document character limit exceeded")
+        if not text.strip():
+            return []
         chunks = self.splitter.split_text(text)
+        if len(chunks) > settings.MAX_DOCUMENT_CHUNKS:
+            raise ProcessingError("Document chunk limit exceeded")
         logger.debug(f"Split text into {len(chunks)} chunks")
         
         return chunks

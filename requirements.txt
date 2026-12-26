@@ -1,3 +1,5 @@
+# Direct dependency declarations only; transitive packages are not locked.
+# Generate and verify a platform-specific fully pinned lock with hashes in CI before production use.
 # FastAPI & Server
 fastapi==0.104.1
 uvicorn==0.24.0

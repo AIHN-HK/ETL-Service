@@ -3,6 +3,7 @@ from pathlib import Path
 import fitz  # PyMuPDF
 from app.services.loaders.base import Loader
 from app.core.logging import logger
+from app.core.config import settings
 from app.core.exceptions import LoaderError
 
 
@@ -30,14 +31,21 @@ class PDFLoader(Loader):
         doc = None
         try:
             doc = fitz.open(str(pdf_path))
+            if doc.page_count > settings.MAX_PDF_PAGES:
+                raise LoaderError("PDF page limit exceeded")
             texts = []
+            chars = 0
             
             for page_num, page in enumerate(doc, 1):
                 # "text": pure text, "blocks": text blocks
                 # Using get_text("text") for general purpose
                 page_text = page.get_text("text")
                 if page_text and page_text.strip():
-                    texts.append(page_text.strip())
+                    page_text = page_text.strip()
+                    chars += len(page_text) + (2 if texts else 0)
+                    if chars > settings.MAX_DOCUMENT_CHARS:
+                        raise LoaderError("PDF text limit exceeded")
+                    texts.append(page_text)
             
             if not texts:
                 raise LoaderError(f"No text extracted from PDF: {pdf_path}")
@@ -51,5 +59,5 @@ class PDFLoader(Loader):
         except Exception as e:
             raise LoaderError(f"Failed to load PDF {pdf_path}: {str(e)}") from e
         finally:
-            if doc:
+            if doc is not None:
                 doc.close()

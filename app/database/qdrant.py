@@ -34,8 +34,8 @@ class VectorRepository(ABC):
     async def set_payload_by_doc(self, doc_id: str, payload: dict) -> None: ...
 
     @abstractmethod
-    async def list_chunks(self, doc_id: str) -> List[dict]:
-        """All chunk payloads of a document, ordered by chunk_index."""
+    async def list_chunks(self, doc_id: str, *, offset: int, limit: int) -> List[dict]:
+        """One page of chunk payloads, ordered by chunk_index."""
 
     @abstractmethod
     async def search(self, vector: List[float], top_k: int, filters: dict) -> List[dict]:
@@ -71,6 +71,10 @@ class QdrantVectorRepository(VectorRepository):
                 await self.client.create_payload_index(
                     self.collection_name, field_name=field, field_schema=qm.PayloadSchemaType.KEYWORD
                 )
+        if "chunk_index" not in existing:
+            await self.client.create_payload_index(
+                self.collection_name, field_name="chunk_index", field_schema=qm.PayloadSchemaType.INTEGER
+            )
 
     async def upsert_chunks(self, doc_id, chunk_ids, texts, vectors, payload):
         if not (len(chunk_ids) == len(texts) == len(vectors)):
@@ -99,19 +103,14 @@ class QdrantVectorRepository(VectorRepository):
             self.collection_name, payload=payload, points=_doc_filter(doc_id), wait=True
         )
 
-    async def list_chunks(self, doc_id: str) -> List[dict]:
-        out: List[dict] = []
-        offset = None
-        while True:
-            points, offset = await self.client.scroll(
-                self.collection_name, scroll_filter=_doc_filter(doc_id), limit=256,
-                offset=offset, with_payload=True, with_vectors=False,
-            )
-            out.extend(p.payload or {} for p in points)
-            if offset is None:
-                break
-        out.sort(key=lambda p: p.get("chunk_index", 0))
-        return out
+    async def list_chunks(self, doc_id: str, *, offset: int, limit: int) -> List[dict]:
+        # Scroll offset is a point ID, not a page offset. Indexes are dense and unique per doc.
+        flt = _doc_filter(doc_id)
+        flt.must.append(qm.FieldCondition(key="chunk_index", range=qm.Range(gte=offset, lt=offset + limit)))
+        points, _ = await self.client.scroll(
+            self.collection_name, scroll_filter=flt, limit=limit, with_payload=True, with_vectors=False,
+        )
+        return sorted((p.payload or {} for p in points), key=lambda p: p.get("chunk_index", 0))
 
     async def search(self, vector, top_k, filters):
         must = [qm.FieldCondition(key=k, match=qm.MatchValue(value=v)) for k, v in filters.items() if v]

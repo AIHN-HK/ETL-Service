@@ -165,3 +165,10 @@ Nhóm tự host bằng Docker Compose, không có CI/CD.
 3. Chạy `docker compose up -d --build`, rồi kiểm tra `curl localhost:8001/health`.
 
 Cập nhật bản mới: `git pull` rồi chạy lại bước 3.
+
+
+### Giới hạn vận hành
+
+- Chạy một replica, một Uvicorn worker. Các chuyển trạng thái Mongo/Qdrant có CAS và thao tác bù trừ; không phải giao dịch phân tán. Khi cả kho chính và thao tác bù trừ lỗi, cần kiểm tra log và xử lý lại tài liệu. Startup chỉ đánh dấu job `processing` có `updated_at` cũ hơn 30 phút; deadline job 15 phút gồm thời gian đợi semaphore. Lỗi mất tiến trình trước ngưỡng cần operator kiểm tra.
+- Ảnh Docker chạy bằng `etluser`, mặc định cổng 8002 (Compose riêng vẫn có lệnh ghi đè cổng 8001). Volume bind mount `data` phải cho UID/GID của `etluser` quyền ghi, không dùng `chmod 777`. Nếu xóa metadata đã commit nhưng xóa file thất bại, log chứa ID orphan để operator dọn đúng file. Khi insert Mongo timeout, bị hủy hoặc mất xác nhận, ETL giữ file và log ID để đối soát; không xóa file nếu chưa xác nhận được trạng thái bản ghi.
+- `requirements.txt` khai báo dependency trực tiếp, chưa phải lock đầy đủ. Build production cần lock transitive đã xác minh trên nền tảng đích.
